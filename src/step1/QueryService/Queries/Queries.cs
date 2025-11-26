@@ -9,24 +9,24 @@ using Microsoft.EntityFrameworkCore;
 // [ExtendObjectType(OperationTypeNames.Query)]
 // public class CustomerQueries
 // {
-//     [UseOffsetPaging(IncludeTotalCount = true)]
-//     [UseProjection]
-//     [UseFiltering]
-//     [UseSorting]
+//     // [UseOffsetPaging(IncludeTotalCount = true)]
+//     // [UseProjection]
+//     // [UseFiltering]
+//     // [UseSorting]
 //     public IQueryable<Customer> GetCustomers(OriginalDatabaseContext dbContext) => dbContext.Customers;
 //
-//     [UseProjection]
-//     public async Task<Customer?> GetCustomerById(
-//         int customerId,
-//         IResolverContext context,
-//         OriginalDatabaseContext dbContext
-//     )
-//     {
-//         Console.WriteLine($"[GraphQL Query] GetCustomerById called for CustomerId={customerId}");
-//         return await dbContext
-//             .Customers.WithIncludesFromGraphQL(context, dbContext)
-//             .FirstOrDefaultAsync(c => c.CustomerId == customerId);
-//     }
+//     // [UseProjection]
+//     // public async Task<Customer?> GetCustomerById(
+//     //     int customerId,
+//     //     IResolverContext context,
+//     //     OriginalDatabaseContext dbContext
+//     // )
+//     // {
+//     //     Console.WriteLine($"[GraphQL Query] GetCustomerById called for CustomerId={customerId}");
+//     //     return await dbContext
+//     //         .Customers.WithIncludesFromGraphQL(context, dbContext)
+//     //         .FirstOrDefaultAsync(c => c.CustomerId == customerId);
+//     // }
 // }
 //
 // [ExtendObjectType(OperationTypeNames.Query)]
