@@ -1,0 +1,339 @@
+@page "/customers"
+@using frontend_blazor.Services
+@using frontend_blazor.Models
+@using frontend_blazor.Components
+@using GraphQL
+@inject GraphQLService GraphQL
+
+<PageTitle>Customers</PageTitle>
+
+<div class="px-4 sm:px-0">
+    <h2 class="text-2xl font-bold text-gray-900 mb-6">Customers</h2>
+    <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
+        <div class="lg:col-span-2 xl:col-span-2">
+            <DataGrid TData="Customer"
+                Data="@customers"
+                Columns="@customerColumns"
+                SelectedId="@selectedCustomer?.CustomerId"
+                OnSelect="@SelectCustomer"
+                Loading="@loading"
+                LoadingMessage="Loading customers..."
+                EmptyMessage="No customers found" />
+            <Pagination
+                CurrentPage="@currentPage"
+                TotalCount="@totalCount"
+                PageSize="@pageSize"
+                OnPageChange="@HandlePageChange" />
+        </div>
+        <div>
+            <DetailPanel TData="Customer"
+                Title="Customer Details"
+                SelectMessage="Select a row to view details"
+                Fields="@customerFields"
+                Data="@editData"
+                ShowDelete="@(editData?.CustomerId != 0)"
+                OnChange="@HandleChange"
+                OnNew="@HandleNew"
+                OnSave="@HandleSave"
+                OnDelete="@HandleDelete" />
+        </div>
+        <div>
+            <CommentsPanel Context="@(selectedCustomer != null ? $"customer-{selectedCustomer.CustomerId}" : null)" Title="Customer Comments" />
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<Customer>? customers;
+    private Customer? selectedCustomer;
+    private Customer? editData;
+    private bool loading = true;
+    private int currentPage = 0;
+    private int pageSize = 6;
+    private int totalCount = 0;
+
+    private List<ColumnConfig> customerColumns = new()
+    {
+        new ColumnConfig { Key = "CustomerId", Label = "ID" },
+        new ColumnConfig { Key = "Name", Label = "Name" },
+        new ColumnConfig { Key = "Email", Label = "Email" },
+        new ColumnConfig { Key = "City", Label = "City" },
+        new ColumnConfig { Key = "Country", Label = "Country" },
+    };
+
+    private List<FieldConfig> customerFields = new()
+    {
+        new FieldConfig { Key = "CustomerId", Label = "Customer ID", ReadOnly = true },
+        new FieldConfig { Key = "Name", Label = "Name" },
+        new FieldConfig { Key = "Email", Label = "Email" },
+        new FieldConfig { Key = "Phone", Label = "Phone" },
+        new FieldConfig { Key = "Address", Label = "Address", Type = "textarea" },
+        new FieldConfig { Key = "City", Label = "City" },
+        new FieldConfig { Key = "Country", Label = "Country" },
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCustomers();
+    }
+
+    private async Task LoadCustomers()
+    {
+        loading = true;
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetCustomers($skip: Int, $take: Int) {
+                        customers(skip: $skip, take: $take) {
+                            items {
+                                customerId
+                                name
+                                email
+                                phone
+                                address
+                                city
+                                country
+                                createdDate
+                            }
+                            pageInfo {
+                                hasNextPage
+                                hasPreviousPage
+                            }
+                            totalCount
+                        }
+                    }
+                ",
+                Variables = new { skip = currentPage * pageSize, take = pageSize }
+            };
+
+            var response = await GraphQL.QueryAsync<CustomersResponse>(request);
+            customers = response?.Customers?.Items ?? new List<Customer>();
+            totalCount = response?.Customers?.TotalCount ?? 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading customers: {ex.Message}");
+            customers = new List<Customer>();
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void SelectCustomer(Customer customer)
+    {
+        selectedCustomer = customer;
+        editData = new Customer
+        {
+            CustomerId = customer.CustomerId,
+            Name = customer.Name,
+            Email = customer.Email,
+            Phone = customer.Phone,
+            Address = customer.Address,
+            City = customer.City,
+            Country = customer.Country,
+            CreatedDate = customer.CreatedDate
+        };
+    }
+
+    private void HandleChange((string Key, object? Value) change)
+    {
+        if (editData == null) return;
+
+        var stringValue = change.Value?.ToString() ?? string.Empty;
+
+        switch (change.Key.ToLower())
+        {
+            case "customerid":
+                // Read-only, no change
+                break;
+            case "name":
+                editData.Name = stringValue;
+                break;
+            case "email":
+                editData.Email = stringValue;
+                break;
+            case "phone":
+                editData.Phone = stringValue;
+                break;
+            case "address":
+                editData.Address = stringValue;
+                break;
+            case "city":
+                editData.City = stringValue;
+                break;
+            case "country":
+                editData.Country = stringValue;
+                break;
+        }
+    }
+
+    private void HandleNew()
+    {
+        selectedCustomer = null;
+        editData = new Customer
+        {
+            CustomerId = 0,
+            Name = "",
+            Email = "",
+            Phone = "",
+            Address = "",
+            City = "",
+            Country = ""
+        };
+    }
+
+    private async Task HandleSave()
+    {
+        if (editData == null) return;
+
+        try
+        {
+            if (editData.CustomerId != 0)
+            {
+                // Update existing customer
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation UpdateCustomer($input: CustomerInput!) {
+                            updateCustomer(input: $input) {
+                                data {
+                                    customerId
+                                    name
+                                    email
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            customerId = editData.CustomerId,
+                            name = editData.Name,
+                            email = editData.Email,
+                            phone = editData.Phone,
+                            address = editData.Address,
+                            city = editData.City,
+                            country = editData.Country
+                        }
+                    }
+                };
+
+                var updateResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (updateResponse?.UpdateCustomer?.Errors != null)
+                {
+                    foreach (var error in updateResponse.UpdateCustomer.Errors)
+                    {
+                        Console.WriteLine($"Error updating customer: {error.Message}");
+                    }
+                    return;
+                }
+            }
+            else
+            {
+                // Create new customer
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation CreateCustomer($input: CustomerInput!) {
+                            createCustomer(input: $input) {
+                                data {
+                                    customerId
+                                    name
+                                    email
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            name = editData.Name,
+                            email = editData.Email,
+                            phone = editData.Phone,
+                            address = editData.Address,
+                            city = editData.City,
+                            country = editData.Country
+                        }
+                    }
+                };
+
+                var createResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (createResponse?.CreateCustomer?.Errors != null)
+                {
+                    foreach (var error in createResponse.CreateCustomer.Errors)
+                    {
+                        Console.WriteLine($"Error creating customer: {error.Message}");
+                    }
+                    return;
+                }
+            }
+
+            await LoadCustomers();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error saving customer: {ex.Message}");
+        }
+    }
+
+    private async Task HandleDelete()
+    {
+        if (editData?.CustomerId == 0) return;
+
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    mutation DeleteCustomer($customerId: Int!) {
+                        deleteCustomer(customerId: $customerId) {
+                            data {
+                                customerId
+                            }
+                            errors {
+                                message
+                            }
+                        }
+                    }
+                ",
+                Variables = new { customerId = editData.CustomerId }
+            };
+
+            var deleteResponse = await GraphQL.MutationAsync<dynamic>(request);
+            if (deleteResponse?.DeleteCustomer?.Errors != null)
+            {
+                foreach (var error in deleteResponse.DeleteCustomer.Errors)
+                {
+                    Console.WriteLine($"Error deleting customer: {error.Message}");
+                }
+                return;
+            }
+
+            selectedCustomer = null;
+            editData = null;
+            await LoadCustomers();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deleting customer: {ex.Message}");
+        }
+    }
+
+    private async Task HandlePageChange(int newPage)
+    {
+        currentPage = newPage;
+        await LoadCustomers();
+    }
+}

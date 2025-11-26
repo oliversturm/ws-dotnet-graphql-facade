@@ -1,0 +1,25 @@
+{
+	"name": "social-comments",
+	"version": "1.0.0",
+	"description": "Real-time social comments service using socket.io",
+	"main": "src/index.js",
+	"type": "module",
+	"packageManager": "pnpm@10.22.0",
+	"scripts": {
+		"start": "node src/index.js",
+		"dev": "node --watch src/index.js"
+	},
+	"dependencies": {
+		"arangojs": "^10.1.2",
+		"cors": "^2.8.5",
+		"express": "^4.18.2",
+		"node-fetch": "^3.3.2",
+		"socket.io": "^4.6.1"
+	},
+	"devDependencies": {
+		"prettier": "^3.3.3"
+	},
+	"engines": {
+		"node": ">=18.0.0"
+	}
+}

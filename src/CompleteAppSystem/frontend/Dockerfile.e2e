@@ -1,0 +1,21 @@
+FROM mcr.microsoft.com/playwright:v1.56.1-jammy
+
+WORKDIR /app
+
+# Install pnpm directly via npm (avoid corepack signature issues)
+RUN npm install -g pnpm@10.22.0
+
+# Copy package files
+COPY package.json pnpm-lock.yaml* ./
+
+# Install dependencies
+RUN pnpm install
+
+# Copy source code and tests
+COPY . .
+
+# Set base URL for tests to use Docker network
+ENV BASE_URL=http://proxy
+
+# Default command runs E2E tests
+CMD ["pnpm", "run", "test:e2e"]

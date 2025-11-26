@@ -1,0 +1,505 @@
+@page "/orders"
+@using frontend_blazor.Services
+@using frontend_blazor.Models
+@using frontend_blazor.Components
+@using GraphQL
+@inject GraphQLService GraphQL
+
+<PageTitle>Orders</PageTitle>
+
+<div class="min-h-screen bg-gray-100 py-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-bold text-gray-900 mb-6">Orders</h2>
+
+        @if (loading)
+        {
+            <div class="text-center py-8">
+                <p class="text-gray-500">Loading orders...</p>
+            </div>
+        }
+        else
+        {
+            <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
+                @* Left side: Orders list *@
+                <div class="lg:col-span-1 xl:col-span-2">
+                    <DataGrid TData="Order"
+                        Data="@(orders ?? new List<Order>())"
+                        Columns="@orderColumns"
+                        SelectedId="@selectedOrderId"
+                        OnSelect="@HandleSelectOrder"
+                        Loading="@loading"
+                        LoadingMessage="Loading orders..."
+                        EmptyMessage="No orders found" />
+                    <Pagination
+                        CurrentPage="@currentPage"
+                        TotalCount="@totalCount"
+                        PageSize="@pageSize"
+                        OnPageChange="@HandlePageChange" />
+                </div>
+
+                @* Right side: Order detail panel *@
+                <div class="lg:col-span-1">
+                    <DetailPanel TData="Order"
+                        Title="Order Details"
+                        SelectMessage="Select an order to view details"
+                        Fields="@orderFields"
+                        Data="@selectedOrder"
+                        ShowDelete="@(selectedOrder?.OrderId != 0)"
+                        OnChange="@HandleChange"
+                        OnNew="@HandleNew"
+                        OnSave="@HandleSave"
+                        OnDelete="@HandleDelete" />
+
+                    @* Order Lines - shown only when order is selected *@
+                    @if (selectedOrder != null)
+                    {
+                        <div class="bg-white shadow rounded-lg p-6 mt-6">
+                            <h4 class="text-md font-medium text-gray-900 mb-3">Order Lines</h4>
+                            @if (orderLines != null && orderLines.Any())
+                            {
+                                <div class="space-y-2">
+                                    @foreach (var line in orderLines)
+                                    {
+                                        <div class="border border-gray-200 rounded p-3 bg-gray-50">
+                                            <div class="grid grid-cols-2 gap-2 text-sm">
+                                                <div>
+                                                    <span class="font-medium text-gray-700">Product:</span>
+                                                    <span class="text-gray-900">@(line.Product?.Name ?? $"#{line.ProductId}")</span>
+                                                </div>
+                                                <div>
+                                                    <span class="font-medium text-gray-700">Quantity:</span>
+                                                    <span class="text-gray-900">@line.Quantity</span>
+                                                </div>
+                                                <div>
+                                                    <span class="font-medium text-gray-700">Unit Price:</span>
+                                                    <span class="text-gray-900">$@line.UnitPrice?.ToString("F2")</span>
+                                                </div>
+                                                <div>
+                                                    <span class="font-medium text-gray-700">Subtotal:</span>
+                                                    <span class="text-gray-900">$@(line.LineTotal?.ToString("F2") ?? (line.Quantity * line.UnitPrice)?.ToString("F2"))</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                            else if (loadingLines)
+                            {
+                                <p class="text-sm text-gray-500">Loading order lines...</p>
+                            }
+                            else
+                            {
+                                <p class="text-sm text-gray-500">No order lines found</p>
+                            }
+                        </div>
+                    }
+                </div>
+
+                @* Far right: Comments panel *@
+                <div class="lg:col-span-2 xl:col-span-1">
+                    <CommentsPanel Context="@commentContext" Title="Order Comments" />
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<Order>? orders;
+    private Order? selectedOrder;
+    private int? selectedOrderId;
+    private List<OrderLine>? orderLines;
+    private List<Customer>? customers;
+    private bool loading = true;
+    private bool loadingLines = false;
+    private int currentPage = 0;
+    private int pageSize = 6;
+    private int totalCount = 0;
+    private string? commentContext => selectedOrderId.HasValue ? $"order-{selectedOrderId}" : null;
+
+    private List<ColumnConfig> orderColumns = new()
+    {
+        new ColumnConfig { Key = "OrderId", Label = "Order ID" },
+        new ColumnConfig { Key = "Customer", Label = "Customer", Render = (val) => (val as Customer)?.Name ?? "" },
+        new ColumnConfig { Key = "OrderDate", Label = "Date", Render = (val) => ((DateTime)val).ToString("yyyy-MM-dd") },
+        new ColumnConfig { Key = "TotalAmount", Label = "Total", Render = (val) => $"${Convert.ToDecimal(val):F2}" },
+    };
+
+    private List<FieldConfig> orderFields = new();
+
+    private void BuildOrderFields()
+    {
+        var customerOptions = (customers ?? new List<Customer>())
+            .Select(c => new SelectOption { Value = c.CustomerId.ToString(), Label = c.Name ?? "" })
+            .ToList();
+
+        orderFields = new List<FieldConfig>
+        {
+            new FieldConfig { Key = "OrderId", Label = "Order ID", ReadOnly = true },
+            new FieldConfig { Key = "CustomerId", Label = "Customer", Type = "select", Options = customerOptions },
+            new FieldConfig { Key = "OrderDate", Label = "Order Date", Type = "date" },
+            new FieldConfig { Key = "Status", Label = "Status", Type = "select", Options = new List<SelectOption>
+            {
+                new SelectOption { Value = "Pending", Label = "Pending" },
+                new SelectOption { Value = "Processing", Label = "Processing" },
+                new SelectOption { Value = "Shipped", Label = "Shipped" },
+                new SelectOption { Value = "Completed", Label = "Completed" },
+                new SelectOption { Value = "Cancelled", Label = "Cancelled" },
+            }},
+            new FieldConfig { Key = "TotalAmount", Label = "Total Amount", ReadOnly = true },
+        };
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadCustomers();
+        BuildOrderFields();
+        await LoadOrders();
+    }
+
+    private async Task LoadCustomers()
+    {
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetCustomersList {
+                        customers {
+                            items {
+                                customerId
+                                name
+                            }
+                        }
+                    }
+                "
+            };
+
+            var response = await GraphQL.QueryAsync<CustomersResponse>(request);
+            customers = response?.Customers?.Items ?? new List<Customer>();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading customers: {ex.Message}");
+            customers = new List<Customer>();
+        }
+    }
+
+    private async Task LoadOrders()
+    {
+        loading = true;
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetOrders($skip: Int, $take: Int) {
+                        orders(skip: $skip, take: $take) {
+                            items {
+                                orderId
+                                customerId
+                                customer {
+                                    customerId
+                                    name
+                                }
+                                orderDate
+                                status
+                                totalAmount
+                            }
+                            pageInfo {
+                                hasNextPage
+                                hasPreviousPage
+                            }
+                            totalCount
+                        }
+                    }
+                ",
+                Variables = new { skip = currentPage * pageSize, take = pageSize }
+            };
+
+            var response = await GraphQL.QueryAsync<OrdersResponse>(request);
+            orders = response?.Orders?.Items ?? new List<Order>();
+            totalCount = response?.Orders?.TotalCount ?? 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading orders: {ex.Message}");
+            orders = new List<Order>();
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task HandleSelectOrder(Order order)
+    {
+        selectedOrderId = order.OrderId;
+        selectedOrder = order;
+        await LoadOrderLines(order.OrderId);
+    }
+
+    private async Task HandlePageChange(int newPage)
+    {
+        currentPage = newPage;
+        await LoadOrders();
+    }
+
+    private async Task LoadOrderDetails(int orderId)
+    {
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetOrder($orderId: Int!) {
+                        order(orderId: $orderId) {
+                            orderId
+                            customerId
+                            orderDate
+                            status
+                            totalAmount
+                        }
+                    }
+                ",
+                Variables = new { orderId }
+            };
+
+            var response = await GraphQL.QueryAsync<OrderDetailResponse>(request);
+            selectedOrder = response?.Order;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading order details: {ex.Message}");
+        }
+    }
+
+    private async Task LoadOrderLines(int orderId)
+    {
+        loadingLines = true;
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetOrderLinesByOrder($orderId: Int!) {
+                        orderLinesByOrder(orderId: $orderId) {
+                            items {
+                                orderLineId
+                                orderId
+                                productId
+                                product {
+                                    productId
+                                    name
+                                }
+                                quantity
+                                unitPrice
+                                lineTotal
+                            }
+                        }
+                    }
+                ",
+                Variables = new { orderId }
+            };
+
+            var response = await GraphQL.QueryAsync<OrderLinesResponse>(request);
+            orderLines = response?.OrderLinesByOrder?.Items ?? new List<OrderLine>();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading order lines: {ex.Message}");
+            orderLines = new List<OrderLine>();
+        }
+        finally
+        {
+            loadingLines = false;
+        }
+    }
+
+    private void HandleChange((string Key, object? Value) change)
+    {
+        if (selectedOrder == null) return;
+
+        switch (change.Key.ToLower())
+        {
+            case "orderid":
+                // Read-only, no change
+                break;
+            case "customerid":
+                if (change.Value is int intValue)
+                    selectedOrder.CustomerId = intValue;
+                else if (int.TryParse(change.Value?.ToString(), out var parsedInt))
+                    selectedOrder.CustomerId = parsedInt;
+                break;
+            case "orderdate":
+                if (change.Value is DateTime dateValue)
+                    selectedOrder.OrderDate = dateValue;
+                else if (DateTime.TryParse(change.Value?.ToString(), out var parsedDate))
+                    selectedOrder.OrderDate = parsedDate;
+                break;
+            case "status":
+                selectedOrder.Status = change.Value?.ToString() ?? string.Empty;
+                break;
+            case "totalamount":
+                if (change.Value is decimal decimalValue)
+                    selectedOrder.TotalAmount = decimalValue;
+                else if (decimal.TryParse(change.Value?.ToString(), out var parsedDecimal))
+                    selectedOrder.TotalAmount = parsedDecimal;
+                break;
+        }
+    }
+
+    private void HandleNew()
+    {
+        selectedOrder = new Order
+        {
+            OrderId = 0,
+            CustomerId = 0,
+            OrderDate = DateTime.Now,
+            Status = "Pending",
+            TotalAmount = 0
+        };
+        selectedOrderId = null;
+        orderLines = new List<OrderLine>();
+    }
+
+    private async Task HandleSave()
+    {
+        if (selectedOrder == null) return;
+
+        try
+        {
+            if (selectedOrder.OrderId != 0)
+            {
+                // Update existing order
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation UpdateOrder($input: OrderInput!) {
+                            updateOrder(input: $input) {
+                                data {
+                                    orderId
+                                    customerId
+                                    orderDate
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            orderId = selectedOrder.OrderId,
+                            customerId = selectedOrder.CustomerId,
+                            orderDate = selectedOrder.OrderDate.ToString("o"),  // ISO 8601 format
+                            status = selectedOrder.Status
+                        }
+                    }
+                };
+
+                var updateResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (updateResponse?.UpdateOrder?.Errors != null)
+                {
+                    foreach (var error in updateResponse.UpdateOrder.Errors)
+                    {
+                        Console.WriteLine($"Error updating order: {error.Message}");
+                    }
+                    return;
+                }
+            }
+            else
+            {
+                // Create new order
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation CreateOrder($input: OrderInput!) {
+                            createOrder(input: $input) {
+                                data {
+                                    orderId
+                                    customerId
+                                    orderDate
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            customerId = selectedOrder.CustomerId,
+                            orderDate = selectedOrder.OrderDate.ToString("o"),  // ISO 8601 format
+                            status = selectedOrder.Status
+                        }
+                    }
+                };
+
+                var createResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (createResponse?.CreateOrder?.Errors != null)
+                {
+                    foreach (var error in createResponse.CreateOrder.Errors)
+                    {
+                        Console.WriteLine($"Error creating order: {error.Message}");
+                    }
+                    return;
+                }
+            }
+
+            await LoadOrders();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error saving order: {ex.Message}");
+        }
+    }
+
+    private async Task HandleDelete()
+    {
+        if (selectedOrder?.OrderId == 0) return;
+
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    mutation DeleteOrder($orderId: Int!) {
+                        deleteOrder(orderId: $orderId) {
+                            data {
+                                orderId
+                            }
+                            errors {
+                                message
+                            }
+                        }
+                    }
+                ",
+                Variables = new { orderId = selectedOrder.OrderId }
+            };
+
+            var deleteResponse = await GraphQL.MutationAsync<dynamic>(request);
+            if (deleteResponse?.DeleteOrder?.Errors != null)
+            {
+                foreach (var error in deleteResponse.DeleteOrder.Errors)
+                {
+                    Console.WriteLine($"Error deleting order: {error.Message}");
+                }
+                return;
+            }
+
+            selectedOrder = null;
+            selectedOrderId = null;
+            orderLines = new List<OrderLine>();
+            await LoadOrders();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deleting order: {ex.Message}");
+        }
+    }
+}

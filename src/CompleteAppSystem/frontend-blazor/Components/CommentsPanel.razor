@@ -1,0 +1,443 @@
+@using frontend_blazor.Models
+@using frontend_blazor.Services
+@using GraphQL
+@using Microsoft.JSInterop
+@using System.Text.Json
+@inject GraphQLService GraphQL
+@inject SocketIOServiceJS SocketService
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+@if (Context == null)
+{
+    <div class="bg-white shadow rounded-lg p-6">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">@Title</h3>
+        <div class="text-gray-500">Select a row to view comments</div>
+    </div>
+}
+else
+{
+    <div class="bg-white shadow rounded-lg p-6">
+        <h3 class="text-lg font-medium text-gray-900 mb-4">@Title</h3>
+
+        @* New comment input *@
+        <div class="mb-4">
+            <textarea
+                @bind="newCommentText"
+                placeholder="Add a new comment..."
+                class="w-full border border-gray-300 rounded-md shadow-sm px-3 py-2 text-sm resize-none"
+                rows="3"></textarea>
+            <button
+                @onclick="HandleNewComment"
+                class="mt-2 px-4 py-2 bg-purple-600 text-white text-sm font-medium rounded-md hover:bg-purple-700">
+                Add Comment
+            </button>
+        </div>
+
+        @* Comments list *@
+        <div class="space-y-2">
+            @if (comments.Count == 0)
+            {
+                <div class="text-gray-500 text-sm">No comments yet</div>
+            }
+            else
+            {
+                @foreach (var comment in comments)
+                {
+                    <div class="p-3 rounded-lg mb-3 cursor-pointer transition-shadow hover-shadow-md"
+                         style="background-color: @comment.Color"
+                         @onclick="@(() => HandleEdit(comment.Id))">
+                        <div class="text-xs font-semibold text-white mb-1 opacity-90">
+                            @comment.Viewname
+                        </div>
+                        @if (editingCommentId == comment.Id)
+                        {
+                            <div @onclick:stopPropagation="true">
+                                <textarea
+                                    @bind="editText"
+                                    @bind:event="oninput"
+                                    class="w-full p-2 text-sm rounded border-2 border-white resize-none"
+                                    rows="3"></textarea>
+                                <div class="mt-2 flex gap-2">
+                                    <button
+                                        @onclick="@(() => HandleSave(comment.Id))"
+                                        class="px-3 py-1 bg-white text-gray-800 text-xs font-medium rounded hover-bg-gray-100">
+                                        Save
+                                    </button>
+                                    <button
+                                        @onclick="HandleCancel"
+                                        class="px-3 py-1 bg-gray-200 text-gray-800 text-xs font-medium rounded hover-bg-gray-300">
+                                        Cancel
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="text-sm text-white whitespace-pre-wrap">
+                                @(liveEdits.ContainsKey(comment.Id) ? liveEdits[comment.Id] : comment.Comment)
+                            </div>
+                            @if (liveEdits.ContainsKey(comment.Id))
+                            {
+                                <div class="text-xs text-white opacity-75 mt-1 italic">
+                                    Being edited by someone else...
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public string? Context { get; set; }
+
+    [Parameter]
+    public string Title { get; set; } = "Social (Internal) Comments";
+
+    private List<SocialComment> comments = new();
+    private string? editingCommentId;
+    private string? currentEditingCommentId;
+    private Dictionary<string, string> liveEdits = new();
+    private string newCommentText = "";
+    private string? previousContext;
+    private System.Timers.Timer? debounceTimer;
+    private DotNetObjectReference<CommentsPanel>? componentReference;
+
+    private string _editText = "";
+    private string editText
+    {
+        get => _editText;
+        set
+        {
+            _editText = value;
+            // Debounce live updates
+            debounceTimer?.Stop();
+            debounceTimer = new System.Timers.Timer(300);
+            debounceTimer.Elapsed += async (sender, e) =>
+            {
+                debounceTimer.Stop();
+                if (Context != null && currentEditingCommentId != null)
+                {
+                    await SocketService.SendEditingUpdateAsync(Context, currentEditingCommentId, value);
+                }
+            };
+            debounceTimer.Start();
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        componentReference = DotNetObjectReference.Create(this);
+        await SocketService.ConnectAsync();
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Context != previousContext)
+        {
+            // Unregister previous context event handlers
+            if (previousContext != null)
+            {
+                if (editingCommentId != null)
+                {
+                    await SocketService.CancelEditingAsync(previousContext, editingCommentId);
+                }
+
+                await SocketService.UnregisterEventHandlersAsync(previousContext);
+                await SocketService.UnregisterContextAsync(previousContext);
+            }
+
+            // Clear state
+            editingCommentId = null;
+            liveEdits.Clear();
+            comments.Clear();
+
+            // Load comments and set up real-time updates
+            if (Context != null)
+            {
+                // Load initial comments via GraphQL (independent of Socket.IO)
+                await LoadComments();
+
+                // Try to set up Socket.IO for real-time updates (non-blocking)
+                try
+                {
+                    await SocketService.RegisterContextAsync(Context);
+
+                    // Register context-specific event handlers
+                    if (componentReference != null)
+                    {
+                        await SocketService.RegisterEventHandlersAsync(Context, componentReference);
+                    }
+
+                    Console.WriteLine($"Socket.IO real-time updates enabled for context: {Context}");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Socket.IO setup failed (real-time updates disabled): {ex.Message}");
+                    // Continue anyway - GraphQL queries will still work
+                }
+            }
+
+            previousContext = Context;
+        }
+    }
+
+    private async Task LoadComments()
+    {
+        if (Context == null)
+        {
+            Console.WriteLine("LoadComments called but Context is null");
+            return;
+        }
+
+        Console.WriteLine($"Loading comments for context: {Context}");
+
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetSocialCommentsByContext($context: String!) {
+                        socialCommentsByContext(context: $context) {
+                            id
+                            context
+                            viewname
+                            comment
+                            color
+                            createdAt
+                            updatedAt
+                        }
+                    }
+                ",
+                Variables = new { context = Context }
+            };
+
+            var response = await GraphQL.QueryAsync<SocialCommentsResponse>(request);
+            comments = response?.SocialCommentsByContext ?? new List<SocialComment>();
+            Console.WriteLine($"Loaded {comments.Count} comments for context: {Context}");
+            StateHasChanged();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading comments for context {Context}: {ex.Message}");
+            Console.WriteLine($"Stack trace: {ex.StackTrace}");
+        }
+    }
+
+    private async Task HandleNewComment()
+    {
+        if (Context == null) return;
+
+        // Try to get viewname from localStorage first
+        var viewname = await JS.InvokeAsync<string?>("localStorage.getItem", "social-comments-viewname");
+
+        // If not found, prompt the user
+        if (string.IsNullOrWhiteSpace(viewname))
+        {
+            viewname = await JS.InvokeAsync<string>("prompt", "Please enter your display name for comments:");
+            if (string.IsNullOrWhiteSpace(viewname))
+            {
+                await JS.InvokeVoidAsync("alert", "Please enter a name to create comments");
+                return;
+            }
+
+            // Save to localStorage for next time
+            await JS.InvokeVoidAsync("localStorage.setItem", "social-comments-viewname", viewname.Trim());
+        }
+
+        if (string.IsNullOrWhiteSpace(newCommentText))
+        {
+            await JS.InvokeVoidAsync("alert", "Please enter a comment");
+            return;
+        }
+
+        await SocketService.CreateCommentAsync(Context, viewname, newCommentText.Trim());
+        newCommentText = "";
+        StateHasChanged();
+    }
+
+    private void HandleEdit(string commentId)
+    {
+        if (editingCommentId != commentId)
+        {
+            editingCommentId = commentId;
+            var comment = comments.FirstOrDefault(c => c.Id == commentId);
+            editText = comment?.Comment ?? "";
+            currentEditingCommentId = commentId;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HandleSave(string commentId)
+    {
+        if (Context == null) return;
+
+        // Stop any pending debounced updates before saving
+        debounceTimer?.Stop();
+        debounceTimer?.Dispose();
+        debounceTimer = null;
+
+        await SocketService.SaveCommentAsync(Context, commentId, editText);
+    }
+
+    private async Task HandleCancel()
+    {
+        if (Context != null && editingCommentId != null)
+        {
+            await SocketService.CancelEditingAsync(Context, editingCommentId);
+        }
+
+        // Stop any pending debounced updates before clearing state
+        debounceTimer?.Stop();
+        debounceTimer?.Dispose();
+        debounceTimer = null;
+
+        // Clear editing state
+        editingCommentId = null;
+        currentEditingCommentId = null;
+        _editText = ""; // Bypass the setter to avoid triggering debounce
+        StateHasChanged();
+    }
+
+    // JSInvokable methods that JavaScript can call
+    [JSInvokable]
+    public void OnCommentCreatedFromJS(JsonElement data)
+    {
+        try
+        {
+            var comment = JsonSerializer.Deserialize<SocialComment>(
+                data.GetRawText(),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+            );
+            if (comment != null)
+            {
+                HandleCommentCreated(comment);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deserializing comment created: {ex.Message}");
+        }
+    }
+
+    [JSInvokable]
+    public void OnCommentUpdatedFromJS(JsonElement data)
+    {
+        try
+        {
+            var comment = JsonSerializer.Deserialize<SocialComment>(
+                data.GetRawText(),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+            );
+            if (comment != null)
+            {
+                HandleCommentUpdated(comment);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deserializing comment updated: {ex.Message}");
+        }
+    }
+
+    [JSInvokable]
+    public void OnCommentEditingFromJS(JsonElement data)
+    {
+        try
+        {
+            var editData = JsonSerializer.Deserialize<CommentEditingData>(
+                data.GetRawText(),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+            );
+            if (editData != null)
+            {
+                HandleCommentEditing(editData);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deserializing comment editing: {ex.Message}");
+        }
+    }
+
+    [JSInvokable]
+    public void OnCommentEditingCancelFromJS(JsonElement data)
+    {
+        Console.WriteLine($"OnCommentEditingCancelFromJS called with data: {data.GetRawText()}");
+        try
+        {
+            var cancelData = JsonSerializer.Deserialize<CommentEditingCancelData>(
+                data.GetRawText(),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+            );
+            Console.WriteLine(
+                $"Deserialized cancel data: CommentId={cancelData?.CommentId ?? "null"}"
+            );
+            if (cancelData != null)
+            {
+                HandleCommentEditingCancel(cancelData);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deserializing comment editing cancel: {ex.Message}");
+        }
+    }
+
+    private void HandleCommentCreated(SocialComment comment)
+    {
+        comments.Add(comment);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleCommentUpdated(SocialComment comment)
+    {
+        var index = comments.FindIndex(c => c.Id == comment.Id);
+        if (index >= 0)
+        {
+            comments[index] = comment;
+        }
+        editingCommentId = null;
+        liveEdits.Remove(comment.Id);
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleCommentEditing(CommentEditingData data)
+    {
+        liveEdits[data.CommentId] = data.Comment;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void HandleCommentEditingCancel(CommentEditingCancelData data)
+    {
+        Console.WriteLine(
+            $"HandleCommentEditingCancel: CommentId={data.CommentId}, liveEdits.Count before={liveEdits.Count}"
+        );
+        var removed = liveEdits.Remove(data.CommentId);
+        Console.WriteLine(
+            $"HandleCommentEditingCancel: Removed={removed}, liveEdits.Count after={liveEdits.Count}"
+        );
+        InvokeAsync(StateHasChanged);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Context != null)
+        {
+            if (editingCommentId != null)
+            {
+                await SocketService.CancelEditingAsync(Context, editingCommentId);
+            }
+
+            await SocketService.UnregisterEventHandlersAsync(Context);
+            await SocketService.UnregisterContextAsync(Context);
+        }
+
+        debounceTimer?.Dispose();
+        componentReference?.Dispose();
+    }
+}

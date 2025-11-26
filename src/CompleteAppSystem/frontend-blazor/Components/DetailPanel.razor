@@ -1,0 +1,205 @@
+@typeparam TData
+@using frontend_blazor.Models
+@using System.Reflection
+
+<div class="bg-white shadow rounded-lg p-6">
+    <h3 class="text-lg font-medium text-gray-900 mb-4">@Title</h3>
+
+    @if (Data == null)
+    {
+        <div class="text-gray-500 mb-4">@SelectMessage</div>
+        <div class="mt-6">
+            <button
+                data-testid="btn-new"
+                @onclick="OnNew"
+                class="px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700">
+                New
+            </button>
+        </div>
+    }
+    else
+    {
+        <div class="space-y-4">
+            @foreach (var field in Fields)
+            {
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">
+                        @field.Label
+                    </label>
+                    @if (field.ReadOnly)
+                    {
+                        <div class="mt-1 block w-full rounded-md border-gray-300 bg-gray-50 px-3 py-2 text-gray-700">
+                            @GetFieldValue(field.Key)
+                        </div>
+                    }
+                    else if (field.Type == "textarea")
+                    {
+                        <textarea
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            value="@GetFieldValue(field.Key)"
+                            @oninput="@(e => HandleChange(field.Key, e.Value?.ToString() ?? string.Empty))"
+                            rows="@(field.Rows ?? 3)"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                        </textarea>
+                    }
+                    else if (field.Type == "checkbox")
+                    {
+                        <input
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            type="checkbox"
+                            checked="@(GetFieldValueAsBool(field.Key))"
+                            @onchange="@(e => HandleChange(field.Key, e.Value))"
+                            class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500" />
+                    }
+                    else if (field.Type == "number")
+                    {
+                        <input
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            type="number"
+                            value="@GetFieldValue(field.Key)"
+                            @oninput="@(e => HandleChange(field.Key, ParseNumber(e.Value?.ToString())))"
+                            step="@(field.Step ?? "1")"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border" />
+                    }
+                    else if (field.Type == "date")
+                    {
+                        <input
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            type="date"
+                            value="@GetFieldValueAsDate(field.Key)"
+                            @oninput="@(e => HandleChange(field.Key, e.Value?.ToString() ?? string.Empty))"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border" />
+                    }
+                    else if (field.Type == "select" && field.Options != null)
+                    {
+                        <select
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            value="@GetFieldValue(field.Key)"
+                            @onchange="@(e => HandleChange(field.Key, e.Value?.ToString() ?? string.Empty))"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border">
+                            @foreach (var option in field.Options)
+                            {
+                                <option value="@option.Value">@option.Label</option>
+                            }
+                        </select>
+                    }
+                    else
+                    {
+                        <input
+                            data-testid="@($"field-{field.Key.ToLower()}")"
+                            type="text"
+                            value="@GetFieldValue(field.Key)"
+                            @oninput="@(e => HandleChange(field.Key, e.Value?.ToString() ?? string.Empty))"
+                            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm px-3 py-2 border" />
+                    }
+                </div>
+            }
+        </div>
+
+        <div class="mt-6 flex space-x-3">
+            <button
+                data-testid="btn-new"
+                @onclick="OnNew"
+                class="px-4 py-2 bg-green-600 text-white text-sm font-medium rounded-md hover:bg-green-700">
+                New
+            </button>
+            <button
+                data-testid="btn-save"
+                @onclick="OnSave"
+                class="px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700">
+                Save
+            </button>
+            @if (ShowDelete)
+            {
+                <button
+                    data-testid="btn-delete"
+                    @onclick="OnDelete"
+                    class="px-4 py-2 bg-red-600 text-white text-sm font-medium rounded-md hover:bg-red-700">
+                    Delete
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter]
+    public string Title { get; set; } = "Details";
+
+    [Parameter]
+    public string SelectMessage { get; set; } = "Select a row to view details";
+
+    [Parameter]
+    public List<FieldConfig> Fields { get; set; } = new();
+
+    [Parameter]
+    public TData? Data { get; set; }
+
+    [Parameter]
+    public bool ShowDelete { get; set; } = false;
+
+    [Parameter]
+    public EventCallback OnNew { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    [Parameter]
+    public EventCallback OnDelete { get; set; }
+
+    [Parameter]
+    public EventCallback<(string Key, object? Value)> OnChange { get; set; }
+
+    private string GetFieldValue(string key)
+    {
+        if (Data == null) return string.Empty;
+
+        var property = typeof(TData).GetProperty(key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (property == null) return string.Empty;
+
+        var value = property.GetValue(Data);
+        return value?.ToString() ?? string.Empty;
+    }
+
+    private bool GetFieldValueAsBool(string key)
+    {
+        if (Data == null) return false;
+
+        var property = typeof(TData).GetProperty(key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (property == null) return false;
+
+        var value = property.GetValue(Data);
+        return value is bool boolValue && boolValue;
+    }
+
+    private string GetFieldValueAsDate(string key)
+    {
+        if (Data == null) return string.Empty;
+
+        var property = typeof(TData).GetProperty(key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (property == null) return string.Empty;
+
+        var value = property.GetValue(Data);
+        if (value is DateTime dateValue)
+        {
+            return dateValue.ToString("yyyy-MM-dd");
+        }
+
+        return string.Empty;
+    }
+
+    private object? ParseNumber(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return null;
+
+        if (decimal.TryParse(value, out var decimalValue))
+            return decimalValue;
+
+        return null;
+    }
+
+    private async Task HandleChange(string key, object? value)
+    {
+        await OnChange.InvokeAsync((key, value));
+    }
+}

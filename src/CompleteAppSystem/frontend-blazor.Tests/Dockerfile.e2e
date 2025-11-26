@@ -1,0 +1,32 @@
+FROM mcr.microsoft.com/playwright/dotnet:v1.55.0-noble
+
+RUN curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --install-dir /usr/share/dotnet --channel 10.0
+
+WORKDIR /app
+
+# Copy the main project
+COPY frontend-blazor/frontend-blazor.csproj ./frontend-blazor/
+COPY frontend-blazor/*.cs* ./frontend-blazor/
+COPY frontend-blazor/*.razor ./frontend-blazor/
+COPY frontend-blazor/Models/ ./frontend-blazor/Models/
+COPY frontend-blazor/Services/ ./frontend-blazor/Services/
+COPY frontend-blazor/Pages/ ./frontend-blazor/Pages/
+COPY frontend-blazor/Layout/ ./frontend-blazor/Layout/
+COPY frontend-blazor/Components/ ./frontend-blazor/Components/
+COPY frontend-blazor/wwwroot/ ./frontend-blazor/wwwroot/
+
+# Copy the test project
+COPY frontend-blazor.Tests/frontend-blazor.Tests.csproj ./frontend-blazor.Tests/
+COPY frontend-blazor.Tests/ ./frontend-blazor.Tests/
+
+# Restore dependencies
+RUN dotnet restore ./frontend-blazor.Tests/frontend-blazor.Tests.csproj
+
+# Build the test project
+RUN dotnet build ./frontend-blazor.Tests/frontend-blazor.Tests.csproj --no-restore
+
+# Set base URL for tests to use Docker network
+ENV BASE_URL=http://proxy
+
+# Default command runs E2E tests only
+CMD ["dotnet", "test", "./frontend-blazor.Tests/frontend-blazor.Tests.csproj", "--no-build", "--filter", "FullyQualifiedName~E2E"]

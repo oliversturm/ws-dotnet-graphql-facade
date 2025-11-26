@@ -1,0 +1,390 @@
+@page "/products"
+@using frontend_blazor.Services
+@using frontend_blazor.Models
+@using frontend_blazor.Components
+@using GraphQL
+@inject GraphQLService GraphQL
+
+<PageTitle>Products</PageTitle>
+
+<div class="min-h-screen bg-gray-100 py-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+        <h2 class="text-2xl font-bold text-gray-900 mb-6">Products</h2>
+
+        @if (loading)
+        {
+            <div class="text-center py-8">
+                <p class="text-gray-500">Loading products...</p>
+            </div>
+        }
+        else
+        {
+            <div class="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-6">
+                @* Left side: Products list *@
+                <div class="lg:col-span-1 xl:col-span-2">
+                    <DataGrid TData="Product"
+                        Data="@(products ?? new List<Product>())"
+                        Columns="@productColumns"
+                        SelectedId="@selectedProductId"
+                        OnSelect="@HandleSelectProduct"
+                        Loading="@loading"
+                        LoadingMessage="Loading products..."
+                        EmptyMessage="No products found" />
+                    <Pagination
+                        CurrentPage="@currentPage"
+                        TotalCount="@totalCount"
+                        PageSize="@pageSize"
+                        OnPageChange="@HandlePageChange" />
+                </div>
+
+                @* Right side: Product detail panel *@
+                <div class="lg:col-span-1">
+                    <DetailPanel TData="Product"
+                        Title="Product Details"
+                        SelectMessage="Select a product to view details"
+                        Fields="@productFields"
+                        Data="@selectedProduct"
+                        ShowDelete="@(selectedProduct?.ProductId != 0)"
+                        OnChange="@HandleChange"
+                        OnNew="@HandleNew"
+                        OnSave="@HandleSave"
+                        OnDelete="@HandleDelete" />
+                </div>
+
+                @* Far right: Comments panel *@
+                <div class="lg:col-span-2 xl:col-span-1">
+                    <CommentsPanel Context="@commentContext" Title="Product Comments" />
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<Product>? products;
+    private Product? selectedProduct;
+    private int? selectedProductId;
+    private bool loading = true;
+    private int currentPage = 0;
+    private int pageSize = 6;
+    private int totalCount = 0;
+    private string? commentContext => selectedProductId.HasValue ? $"product-{selectedProductId}" : null;
+
+    private List<ColumnConfig> productColumns = new()
+    {
+        new ColumnConfig { Key = "ProductId", Label = "ID" },
+        new ColumnConfig { Key = "Name", Label = "Name" },
+        new ColumnConfig { Key = "Sku", Label = "SKU" },
+        new ColumnConfig { Key = "UnitPrice", Label = "Price", Render = (val) => $"${Convert.ToDecimal(val):F2}" },
+        new ColumnConfig { Key = "StockQuantity", Label = "Stock" },
+    };
+
+    private List<FieldConfig> productFields = new()
+    {
+        new FieldConfig { Key = "ProductId", Label = "Product ID", ReadOnly = true },
+        new FieldConfig { Key = "Name", Label = "Name" },
+        new FieldConfig { Key = "Description", Label = "Description", Type = "textarea", Rows = 3 },
+        new FieldConfig { Key = "Sku", Label = "SKU" },
+        new FieldConfig { Key = "UnitPrice", Label = "Unit Price", Type = "number", Step = "0.01" },
+        new FieldConfig { Key = "StockQuantity", Label = "Stock Quantity", Type = "number" },
+        new FieldConfig { Key = "Category", Label = "Category" },
+        new FieldConfig { Key = "IsActive", Label = "Active", Type = "checkbox" },
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadProducts();
+    }
+
+    private async Task LoadProducts()
+    {
+        loading = true;
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetProducts($skip: Int, $take: Int) {
+                        products(skip: $skip, take: $take) {
+                            items {
+                                productId
+                                name
+                                description
+                                sku
+                                unitPrice
+                                stockQuantity
+                                category
+                                isActive
+                            }
+                            pageInfo {
+                                hasNextPage
+                                hasPreviousPage
+                            }
+                            totalCount
+                        }
+                    }
+                ",
+                Variables = new { skip = currentPage * pageSize, take = pageSize }
+            };
+
+            var response = await GraphQL.QueryAsync<ProductsResponse>(request);
+            products = response?.Products?.Items ?? new List<Product>();
+            totalCount = response?.Products?.TotalCount ?? 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading products: {ex.Message}");
+            products = new List<Product>();
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void HandleSelectProduct(Product product)
+    {
+        selectedProductId = product.ProductId;
+        selectedProduct = product;
+    }
+
+    private async Task HandlePageChange(int newPage)
+    {
+        currentPage = newPage;
+        await LoadProducts();
+    }
+
+    private async Task LoadProductDetails(int productId)
+    {
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    query GetProduct($productId: Int!) {
+                        product(productId: $productId) {
+                            productId
+                            name
+                            description
+                            sku
+                            unitPrice
+                            stockQuantity
+                            category
+                            isActive
+                        }
+                    }
+                ",
+                Variables = new { productId }
+            };
+
+            var response = await GraphQL.QueryAsync<ProductDetailResponse>(request);
+            selectedProduct = response?.Product;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error loading product details: {ex.Message}");
+        }
+    }
+
+    private void HandleChange((string Key, object? Value) change)
+    {
+        if (selectedProduct == null) return;
+
+        switch (change.Key.ToLower())
+        {
+            case "productid":
+                // Read-only, no change
+                break;
+            case "name":
+                selectedProduct.Name = change.Value?.ToString() ?? string.Empty;
+                break;
+            case "description":
+                selectedProduct.Description = change.Value?.ToString() ?? string.Empty;
+                break;
+            case "sku":
+                selectedProduct.Sku = change.Value?.ToString() ?? string.Empty;
+                break;
+            case "unitprice":
+                if (change.Value is decimal decimalValue)
+                    selectedProduct.UnitPrice = decimalValue;
+                else if (decimal.TryParse(change.Value?.ToString(), out var parsedDecimal))
+                    selectedProduct.UnitPrice = parsedDecimal;
+                break;
+            case "stockquantity":
+                if (change.Value is int intValue)
+                    selectedProduct.StockQuantity = intValue;
+                else if (int.TryParse(change.Value?.ToString(), out var parsedInt))
+                    selectedProduct.StockQuantity = parsedInt;
+                break;
+            case "category":
+                selectedProduct.Category = change.Value?.ToString() ?? string.Empty;
+                break;
+            case "isactive":
+                selectedProduct.IsActive = change.Value is bool boolValue && boolValue;
+                break;
+        }
+    }
+
+    private void HandleNew()
+    {
+        selectedProduct = new Product
+        {
+            ProductId = 0,
+            Name = "",
+            Description = "",
+            Sku = "",
+            UnitPrice = 0,
+            StockQuantity = 0,
+            Category = "",
+            IsActive = true
+        };
+        selectedProductId = null;
+    }
+
+    private async Task HandleSave()
+    {
+        if (selectedProduct == null) return;
+
+        try
+        {
+            if (selectedProduct.ProductId != 0)
+            {
+                // Update existing product
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation UpdateProduct($input: ProductInput!) {
+                            updateProduct(input: $input) {
+                                data {
+                                    productId
+                                    name
+                                    sku
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            productId = selectedProduct.ProductId,
+                            name = selectedProduct.Name,
+                            description = selectedProduct.Description,
+                            sku = selectedProduct.Sku,
+                            unitPrice = selectedProduct.UnitPrice,
+                            stockQuantity = selectedProduct.StockQuantity,
+                            category = selectedProduct.Category,
+                            isActive = selectedProduct.IsActive
+                        }
+                    }
+                };
+
+                var updateResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (updateResponse?.UpdateProduct?.Errors != null)
+                {
+                    foreach (var error in updateResponse.UpdateProduct.Errors)
+                    {
+                        Console.WriteLine($"Error updating product: {error.Message}");
+                    }
+                    return;
+                }
+            }
+            else
+            {
+                // Create new product
+                var request = new GraphQLRequest
+                {
+                    Query = @"
+                        mutation CreateProduct($input: ProductInput!) {
+                            createProduct(input: $input) {
+                                data {
+                                    productId
+                                    name
+                                    sku
+                                }
+                                errors {
+                                    message
+                                }
+                            }
+                        }
+                    ",
+                    Variables = new
+                    {
+                        input = new
+                        {
+                            name = selectedProduct.Name,
+                            description = selectedProduct.Description,
+                            sku = selectedProduct.Sku,
+                            unitPrice = selectedProduct.UnitPrice,
+                            stockQuantity = selectedProduct.StockQuantity,
+                            category = selectedProduct.Category,
+                            isActive = selectedProduct.IsActive
+                        }
+                    }
+                };
+
+                var createResponse = await GraphQL.MutationAsync<dynamic>(request);
+                if (createResponse?.CreateProduct?.Errors != null)
+                {
+                    foreach (var error in createResponse.CreateProduct.Errors)
+                    {
+                        Console.WriteLine($"Error creating product: {error.Message}");
+                    }
+                    return;
+                }
+            }
+
+            await LoadProducts();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error saving product: {ex.Message}");
+        }
+    }
+
+    private async Task HandleDelete()
+    {
+        if (selectedProduct?.ProductId == 0) return;
+
+        try
+        {
+            var request = new GraphQLRequest
+            {
+                Query = @"
+                    mutation DeleteProduct($productId: Int!) {
+                        deleteProduct(productId: $productId) {
+                            data {
+                                productId
+                            }
+                            errors {
+                                message
+                            }
+                        }
+                    }
+                ",
+                Variables = new { productId = selectedProduct.ProductId }
+            };
+
+            var deleteResponse = await GraphQL.MutationAsync<dynamic>(request);
+            if (deleteResponse?.DeleteProduct?.Errors != null)
+            {
+                foreach (var error in deleteResponse.DeleteProduct.Errors)
+                {
+                    Console.WriteLine($"Error deleting product: {error.Message}");
+                }
+                return;
+            }
+
+            selectedProduct = null;
+            selectedProductId = null;
+            await LoadProducts();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error deleting product: {ex.Message}");
+        }
+    }
+}

@@ -1,0 +1,63 @@
+services:
+  sql:
+    build:
+      context: mssql-dev
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?"Environment variable MSSQL_SA_PASSWORD is unset or empty"}
+    volumes:
+      - sql_data:/var/opt/mssql
+      - ../db-backup:/backup
+    expose:
+      - "1433"
+
+  queryservice:
+    build:
+      context: QueryService
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Server=sql;Database=OriginalDatabase;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;"
+    expose:
+      - "5011"
+    depends_on:
+      - sql
+    develop:
+      watch:
+        - action: rebuild
+          path: ./QueryService
+          ignore:
+            - QueryService/bin/
+            - QueryService/obj/
+
+  frontend:
+    build:
+      context: frontend
+    environment:
+      # Use empty values to let the code use relative paths (works in all environments)
+      VITE_PUBLIC_QUERY_SERVICE_URL: ""
+      VITE_PUBLIC_QUERY_SERVICE_SUBSCRIPTION_URL: ""
+      VITE_PUBLIC_SOCIAL_COMMENTS_URL: ""
+    expose:
+      - "5173"
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend/src
+          target: /source/src
+          ignore:
+            - frontend/node_modules/
+        - action: rebuild
+          path: ./frontend/package.json
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - frontend
+      - queryservice
+
+volumes:
+  sql_data:

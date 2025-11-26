@@ -1,0 +1,27 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0
+
+WORKDIR /app
+
+# Copy the main project
+COPY frontend-blazor/frontend-blazor.csproj ./frontend-blazor/
+COPY frontend-blazor/*.cs* ./frontend-blazor/
+COPY frontend-blazor/*.razor ./frontend-blazor/
+COPY frontend-blazor/Models/ ./frontend-blazor/Models/
+COPY frontend-blazor/Services/ ./frontend-blazor/Services/
+COPY frontend-blazor/Pages/ ./frontend-blazor/Pages/
+COPY frontend-blazor/Layout/ ./frontend-blazor/Layout/
+COPY frontend-blazor/Components/ ./frontend-blazor/Components/
+COPY frontend-blazor/wwwroot/ ./frontend-blazor/wwwroot/
+
+# Copy the test project
+COPY frontend-blazor.Tests/frontend-blazor.Tests.csproj ./frontend-blazor.Tests/
+COPY frontend-blazor.Tests/ ./frontend-blazor.Tests/
+
+# Restore dependencies
+RUN dotnet restore ./frontend-blazor.Tests/frontend-blazor.Tests.csproj
+
+# Build the test project
+RUN dotnet build ./frontend-blazor.Tests/frontend-blazor.Tests.csproj --no-restore
+
+# Default command runs tests
+CMD ["dotnet", "test", "./frontend-blazor.Tests/frontend-blazor.Tests.csproj", "--no-build", "--verbosity", "normal"]

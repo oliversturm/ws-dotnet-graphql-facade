@@ -1,0 +1,169 @@
+services:
+  sql:
+    build:
+      context: mssql-dev
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?"Environment variable MSSQL_SA_PASSWORD is unset or empty"}
+    volumes:
+      - sql_data:/var/opt/mssql
+      - ../db-backup:/backup
+    expose:
+      - "1433"
+
+  queryservice:
+    build:
+      context: QueryService
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__DefaultConnection: "Server=sql;Database=OriginalDatabase;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;"
+      ArangoDB__Host: arangodb
+      ArangoDB__Username: root
+      ArangoDB__Password: ${ARANGO_ROOT_PASSWORD:-developer}
+    expose:
+      - "5011"
+    depends_on:
+      - sql
+      - arangodb
+    develop:
+      watch:
+        - action: rebuild
+          path: ./QueryService
+          ignore:
+            - QueryService/bin/
+            - QueryService/obj/
+
+  frontend:
+    build:
+      context: frontend
+    environment:
+      # Use empty values to let the code use relative paths (works in all environments)
+      VITE_PUBLIC_QUERY_SERVICE_URL: ""
+      VITE_PUBLIC_QUERY_SERVICE_SUBSCRIPTION_URL: ""
+      VITE_PUBLIC_SOCIAL_COMMENTS_URL: ""
+    expose:
+      - "5173"
+    develop:
+      watch:
+        - action: sync
+          path: ./frontend/src
+          target: /source/src
+          ignore:
+            - frontend/node_modules/
+        - action: rebuild
+          path: ./frontend/package.json
+
+  frontend-blazor:
+    build:
+      context: frontend-blazor
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      GRAPHQL_ENDPOINT: /graphql
+      SOCKET_IO_URL: /social-comments
+    expose:
+      - "5000"
+    develop:
+      watch:
+        - action: rebuild
+          path: ./frontend-blazor
+          ignore:
+            - frontend-blazor/bin/
+            - frontend-blazor/obj/
+
+  arangodb:
+    image: arangodb:latest
+    environment:
+      ARANGO_ROOT_PASSWORD: ${ARANGO_ROOT_PASSWORD:-developer}
+      ARANGO_NO_AUTH: "0"
+    volumes:
+      - arango_data:/var/lib/arangodb3
+    expose:
+      - "8529"
+
+  social-comments:
+    build:
+      context: social-comments
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      ARANGO_HOST: arangodb
+      ARANGO_PORT: 8529
+      ARANGO_USER: root
+      ARANGO_PASSWORD: ${ARANGO_ROOT_PASSWORD:-developer}
+    expose:
+      - "3000"
+    depends_on:
+      - arangodb
+    develop:
+      watch:
+        - action: sync
+          path: ./social-comments/src
+          target: /source/src
+          ignore:
+            - social-comments/node_modules/
+        - action: rebuild
+          path: ./social-comments/package.json
+
+  proxy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - frontend
+      - frontend-blazor
+      - queryservice
+      - social-comments
+
+  # Component test services (use --profile test to run)
+  test-frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile.test
+    command: pnpm test
+    profiles:
+      - test
+
+  test-frontend-blazor:
+    build:
+      context: .
+      dockerfile: frontend-blazor.Tests/Dockerfile.test
+    command: dotnet test ./frontend-blazor.Tests/frontend-blazor.Tests.csproj --verbosity normal
+    profiles:
+      - test
+
+  # E2E test services (require running app services)
+  e2e-frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile.e2e
+    environment:
+      BASE_URL: http://proxy
+    depends_on:
+      - proxy
+      - frontend
+      - queryservice
+      - social-comments
+    command: pnpm run test:e2e
+    profiles:
+      - test
+
+  e2e-frontend-blazor:
+    build:
+      context: .
+      dockerfile: frontend-blazor.Tests/Dockerfile.e2e
+    environment:
+      BASE_URL: http://proxy
+    depends_on:
+      - proxy
+      - frontend-blazor
+      - queryservice
+      - social-comments
+    command: dotnet test ./frontend-blazor.Tests/frontend-blazor.Tests.csproj --no-build --filter "FullyQualifiedName~E2E"
+    profiles:
+      - test
+
+volumes:
+  sql_data:
+  arango_data:

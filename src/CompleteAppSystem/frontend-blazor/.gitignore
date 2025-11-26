@@ -1,0 +1,14 @@
+## Blazor/C# specific
+bin/
+obj/
+*.user
+*.suo
+*.userprefs
+.vs/
+
+## Node.js (for Tailwind)
+node_modules/
+package-lock.json
+
+## Build outputs
+wwwroot/css/app.min.css

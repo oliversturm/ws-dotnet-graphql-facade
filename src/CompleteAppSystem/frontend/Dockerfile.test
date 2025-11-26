@@ -1,0 +1,19 @@
+FROM node:22
+
+WORKDIR /app
+
+# Enable pnpm
+RUN corepack enable pnpm
+
+# Copy package files
+COPY package.json pnpm-lock.yaml* ./
+
+# Install dependencies (allow network access for new deps)
+RUN corepack install
+RUN pnpm install
+
+# Copy source code
+COPY . .
+
+# Default command runs tests
+CMD ["pnpm", "test"]

@@ -1,0 +1,105 @@
+@typeparam TData
+@using frontend_blazor.Models
+@using System.Reflection
+
+@if (Loading)
+{
+    <div class="bg-white shadow rounded-lg p-4">
+        <div class="text-center text-gray-500">@LoadingMessage</div>
+    </div>
+}
+else if (Data == null || !Data.Any())
+{
+    <div class="bg-white shadow rounded-lg p-4">
+        <div class="text-center text-gray-500">@EmptyMessage</div>
+    </div>
+}
+else
+{
+    <div class="bg-white shadow rounded-lg overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        @foreach (var column in Columns)
+                        {
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                @column.Label
+                            </th>
+                        }
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+                    @foreach (var row in Data)
+                    {
+                        var isSelected = IsRowSelected(row);
+                        <tr @onclick="() => HandleRowClick(row)"
+                            class="cursor-pointer hover:bg-gray-50 @(isSelected ? "bg-blue-50" : "")">
+                            @foreach (var column in Columns)
+                            {
+                                <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                                    @GetCellValue(row, column)
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public List<TData> Data { get; set; } = new();
+
+    [Parameter]
+    public List<ColumnConfig> Columns { get; set; } = new();
+
+    [Parameter]
+    public object? SelectedId { get; set; }
+
+    [Parameter]
+    public EventCallback<TData> OnSelect { get; set; }
+
+    [Parameter]
+    public bool Loading { get; set; } = false;
+
+    [Parameter]
+    public string LoadingMessage { get; set; } = "Loading...";
+
+    [Parameter]
+    public string EmptyMessage { get; set; } = "No data available";
+
+    private bool IsRowSelected(TData row)
+    {
+        if (SelectedId == null || Columns.Count == 0) return false;
+
+        var firstColumn = Columns[0];
+        var property = typeof(TData).GetProperty(firstColumn.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (property == null) return false;
+
+        var rowId = property.GetValue(row);
+        return Equals(rowId, SelectedId);
+    }
+
+    private async Task HandleRowClick(TData row)
+    {
+        await OnSelect.InvokeAsync(row);
+    }
+
+    private string GetCellValue(TData row, ColumnConfig column)
+    {
+        var property = typeof(TData).GetProperty(column.Key, BindingFlags.Public | BindingFlags.Instance | BindingFlags.IgnoreCase);
+        if (property == null) return string.Empty;
+
+        var value = property.GetValue(row);
+
+        if (column.Render != null)
+        {
+            return column.Render(value ?? string.Empty);
+        }
+
+        return value?.ToString() ?? string.Empty;
+    }
+}

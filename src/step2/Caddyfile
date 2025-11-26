@@ -1,0 +1,22 @@
+{
+  auto_https off
+  admin off
+}
+
+:80 {
+  # GraphQL endpoint proxied to QueryService
+  handle /graphql* {
+    reverse_proxy queryservice:5011
+  }
+
+  # React frontend routes - proxy to Vite dev server (with WebSocket support)
+  handle {
+    reverse_proxy frontend:5173
+  }
+
+  # Logging for debugging
+  log {
+    output stdout
+    format console
+  }
+}
